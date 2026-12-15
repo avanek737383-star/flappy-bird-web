@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Flappy Bird</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b2233;font-family:system-ui,-apple-system,sans-serif;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+  #wrap{height:100dvh;display:flex;flex-direction:column;align-items:center;padding:64px 10px 10px}
+  h1{margin:0 0 8px;color:#fff;font-size:22px;letter-spacing:.04em;text-shadow:0 2px 0 rgba(0,0,0,.35)}
+  h1 .best{font-size:13px;font-weight:600;opacity:.85;margin-left:10px;letter-spacing:0}
+  #stage{position:relative;flex:1;width:min(94vw,430px);min-height:0}
+  canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:18px;box-shadow:0 12px 40px rgba(0,0,0,.45);display:block}
+  #hint{color:#cfe8f5;font-size:13px;margin:8px 0 0;text-align:center}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>🐤 Flappy Bird <span class="best" id="best"></span></h1>
+  <div id="stage"><canvas id="game"></canvas></div>
+  <p id="hint">Tap, click, or press Space to flap</p>
+</div>
+<script>
+"use strict";
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const bestEl=document.getElementById("best");
+let W=0,H=0,DPR=1;
+function resize(){
+  const r=canvas.parentElement.getBoundingClientRect();
+  DPR=Math.min(window.devicePixelRatio||1,2);
+  W=Math.max(280,r.width);H=Math.max(380,r.height);
+  canvas.width=W*DPR;canvas.height=H*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener("resize",resize);resize();
+
+const GRAV=1500,FLAP=-460,PIPE_W=74,GAP=168,SPEED=185,PIPE_EVERY=1.45;
+let state="ready"; // ready | playing | dead
+let bird,pipes,score,best=+(localStorage.getItem("flappy-best")||0),t=0,last=performance.now(),spawn=0,deadAt=0;
+function showBest(){bestEl.textContent=best?("Best "+best):"";}
+function reset(){
+  bird={x:W*0.30,y:H*0.45,vy:0,r:17,rot:0};
+  pipes=[];score=0;spawn=0.9;state="ready";showBest();
+}
+reset();
+
+let audio=null;
+function beep(freq,dur,type){
+  try{
+    audio=audio||new (window.AudioContext||window.webkitAudioContext)();
+    const o=audio.createOscillator(),g=audio.createGain();
+    o.type=type||"sine";o.frequency.value=freq;
+    g.gain.setValueAtTime(0.12,audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001,audio.currentTime+dur);
+    o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+dur);
+  }catch(e){}
+}
+function flap(){
+  if(state==="dead"){
+    if(performance.now()-deadAt>600)reset();
+    return;
+  }
+  if(state==="ready")state="playing";
+  bird.vy=FLAP;beep(520,0.08,"triangle");
+}
+canvas.addEventListener("pointerdown",e=>{e.preventDefault();flap();});
+window.addEventListener("keydown",e=>{
+  if(e.code==="Space"||e.code==="ArrowUp"){e.preventDefault();if(!e.repeat)flap();}
+});
+document.addEventListener("touchmove",e=>e.preventDefault(),{passive:false});
+
+function die(){
+  if(state!=="playing")return;
+  state="dead";deadAt=performance.now();beep(160,0.35,"sawtooth");
+  if(score>best){best=score;localStorage.setItem("flappy-best",best);showBest();}
+}
+function step(dt){
+  t+=dt;
+  if(state==="ready"){
+    bird.y=H*0.45+Math.sin(t*3.2)*9;bird.rot=Math.sin(t*3.2)*0.08;return;
+  }
+  if(state!=="playing")return;
+  bird.vy+=GRAV*dt;bird.y+=bird.vy*dt;
+  bird.rot=Math.max(-0.45,Math.min(1.25,bird.vy/620));
+  spawn-=dt;
+  if(spawn<=0){
+    spawn=PIPE_EVERY;
+    const margin=70,cy=margin+Math.random()*(H-110-GAP-margin*2)+GAP/2;
+    pipes.push({x:W+PIPE_W,cy:cy,passed:false});
+  }
+  for(const p of pipes){
+    p.x-=SPEED*dt;
+    if(!p.passed&&p.x+PIPE_W<bird.x-bird.r){p.passed=true;score++;beep(880,0.09,"sine");}
+    const inX=bird.x+bird.r*0.82>p.x&&bird.x-bird.r*0.82<p.x+PIPE_W;
+    const inGap=bird.y-bird.r*0.82>p.cy-GAP/2&&bird.y+bird.r*0.82<p.cy+GAP/2;
+    if(inX&&!inGap)die();
+  }
+  pipes=pipes.filter(p=>p.x>-PIPE_W-10);
+  if(bird.y+bird.r>=H-46||bird.y-bird.r<=0){bird.y=Math.min(bird.y,H-46-bird.r);die();}
+}
+function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+function draw(){
+  const sky=ctx.createLinearGradient(0,0,0,H);
+  sky.addColorStop(0,"#4ec0ca");sky.addColorStop(0.75,"#a8e3e8");sky.addColorStop(1,"#d8f3dc");
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+  // clouds
+  ctx.fillStyle="rgba(255,255,255,.85)";
+  for(let i=0;i<5;i++){
+    const cx=((i*173-(t*14)%(W+220))%(W+220)+W+220)%(W+220)-110,cy=44+i*46;
+    ctx.beginPath();ctx.ellipse(cx,cy,42,15,0,0,7);ctx.ellipse(cx+26,cy+4,30,12,0,0,7);ctx.fill();
+  }
+  // distant hills
+  ctx.fillStyle="#8fd694";
+  ctx.beginPath();ctx.moveTo(0,H-46);
+  for(let x=0;x<=W;x+=16)ctx.lineTo(x,H-46-26-Math.abs(Math.sin((x+t*22)*0.012))*44);
+  ctx.lineTo(W,H-46);ctx.closePath();ctx.fill();
+  // pipes
+  for(const p of pipes){
+    const top=p.cy-GAP/2,bot=p.cy+GAP/2;
+    for(const [y,h] of [[-6,top+6],[bot,H-46-bot]]){
+      const g=ctx.createLinearGradient(p.x,0,p.x+PIPE_W,0);
+      g.addColorStop(0,"#4e9a3d");g.addColorStop(0.35,"#7ed957");g.addColorStop(1,"#3c7a2e");
+      ctx.fillStyle=g;ctx.strokeStyle="#2c5a21";ctx.lineWidth=2;
+      rr(p.x,y,PIPE_W,h,4);ctx.fill();ctx.stroke();
+      const lipY=y<0?top-26:bot;
+      rr(p.x-4,lipY,PIPE_W+8,26,5);ctx.fill();ctx.stroke();
+    }
+  }
+  // ground
+  ctx.fillStyle="#ded895";ctx.fillRect(0,H-46,W,46);
+  ctx.fillStyle="#74bf2e";ctx.fillRect(0,H-46,W,12);
+  ctx.fillStyle="rgba(0,0,0,.12)";
+  const off=(t*(state==="playing"?SPEED:0))%36;
+  for(let x=-36;x<W;x+=36)ctx.fillRect(x-off,H-30,18,5);
+  // bird (all drawn, no ripped assets)
+  ctx.save();ctx.translate(bird.x,bird.y);ctx.rotate(bird.rot);
+  const wing=Math.sin(t*(state==="playing"?26:8))*5;
+  ctx.fillStyle="#f8d038";ctx.strokeStyle="#8a6d00";ctx.lineWidth=2;
+  ctx.beginPath();ctx.ellipse(0,0,19,15,0,0,7);ctx.fill();ctx.stroke();
+  ctx.fillStyle="#f5a623";
+  ctx.beginPath();ctx.ellipse(-5,4+wing*0.35,11,7,-0.5,0,7);ctx.fill();ctx.stroke();
+  ctx.fillStyle="#fff";ctx.beginPath();ctx.arc(8,-5,7,0,7);ctx.fill();ctx.stroke();
+  ctx.fillStyle="#222";ctx.beginPath();ctx.arc(10,-5,3.2,0,7);ctx.fill();
+  ctx.fillStyle="#fb6a2a";ctx.strokeStyle="#a33d0d";
+  ctx.beginPath();ctx.moveTo(14,-1);ctx.lineTo(26,2);ctx.lineTo(14,6);ctx.closePath();ctx.fill();ctx.stroke();
+  ctx.fillStyle="#f28c28";
+  ctx.beginPath();ctx.ellipse(-16,-2,7,4,0.6,0,7);ctx.fill();
+  ctx.restore();
+  // score
+  ctx.textAlign="center";ctx.fillStyle="#fff";ctx.strokeStyle="rgba(0,0,0,.45)";ctx.lineWidth=5;
+  ctx.font="900 52px system-ui,sans-serif";
+  ctx.strokeText(score,W/2,74);ctx.fillText(score,W/2,74);
+  if(state==="ready"){
+    ctx.font="800 26px system-ui,sans-serif";ctx.lineWidth=4;
+    ctx.strokeText("Get Ready!",W/2,H*0.30);ctx.fillText("Get Ready!",W/2,H*0.30);
+    ctx.font="600 17px system-ui,sans-serif";
+    ctx.strokeText("Tap to flap",W/2,H*0.30+34);ctx.fillText("Tap to flap",W/2,H*0.30+34);
+  }
+  if(state==="dead"){
+    ctx.fillStyle="rgba(0,0,0,.35)";ctx.fillRect(0,0,W,H);
+    const bw=Math.min(300,W-50),bh=190,bx=(W-bw)/2,by=H*0.30;
+    ctx.fillStyle="#fdf6d8";ctx.strokeStyle="#8a6d00";ctx.lineWidth=3;
+    rr(bx,by,bw,bh,16);ctx.fill();ctx.stroke();
+    ctx.fillStyle="#5a4a00";ctx.font="900 28px system-ui,sans-serif";
+    ctx.fillText("Game Over",W/2,by+44);
+    const medal=score>=40?"🏆 Platinum":score>=30?"🥇 Gold":score>=20?"🥈 Silver":score>=10?"🥉 Bronze":"";
+    ctx.font="700 20px system-ui,sans-serif";
+    ctx.fillText("Score  "+score,W/2,by+86);
+    ctx.fillText("Best  "+best,W/2,by+116);
+    if(medal)ctx.fillText(medal,W/2,by+148);
+    ctx.font="600 15px system-ui,sans-serif";ctx.fillStyle="#7a6a2a";
+    ctx.fillText("Tap to play again",W/2,by+bh-16);
+  }
+}
+function frame(now){
+  const dt=Math.min(0.033,(now-last)/1000);last=now;
+  step(dt);draw();requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
